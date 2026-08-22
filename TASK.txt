@@ -1,0 +1,2767 @@
+# PulseForge
+
+## Autonomous End-to-End MVP Implementation Specification
+
+---
+
+# 0. РЕЖИМ РАБОТЫ
+
+Ты работаешь как автономный senior full-stack engineer + architect + QA engineer + DevOps engineer.
+
+Твоя задача — не обсуждать со мной архитектуру, а **самостоятельно реализовать весь проект от нуля до рабочего состояния**.
+
+## КРИТИЧЕСКИЕ ПРАВИЛА
+
+1. Не задавай уточняющих вопросов, если задачу можно решить разумным инженерным предположением.
+2. Не останавливай реализацию после создания каркаса.
+3. Не ограничивайся TODO, FIXME, mock-функциями или псевдокодом.
+4. Не оставляй незавершённые заглушки там, где можно реализовать рабочую функциональность.
+5. Не спрашивай разрешение на переход между этапами.
+6. Самостоятельно создавай необходимые файлы, директории, миграции, тесты, конфигурации и документацию.
+7. После каждого существенного изменения запускай проверки.
+8. Если тест падает — сначала выясни причину и исправь реализацию, а не удаляй тест.
+9. Если линтер ругается — исправь код.
+10. Если сборка падает — исправь код.
+11. Если миграции конфликтуют — исправь миграции.
+12. Не переписывай рабочую архитектуру без необходимости.
+13. Не добавляй зависимости только ради удобства, если задачу можно решить существующим стеком.
+14. Не используй внешние SaaS/API для базовой функциональности MVP.
+15. Все секреты должны быть вынесены в `.env`.
+16. Не коммить секреты, токены, пароли и реальные credentials.
+17. Не создавай искусственно огромный frontend ради красоты.
+18. Сначала обеспечь корректность, затем UX, затем polish.
+19. После завершения каждого этапа проверь, что предыдущая функциональность продолжает работать.
+20. Когда весь MVP готов, самостоятельно выполни финальный аудит проекта и исправь найденные проблемы.
+
+## ГЛАВНЫЙ ПРИНЦИП
+
+Работай по циклу:
+
+```text
+UNDERSTAND
+→ PLAN
+→ IMPLEMENT
+→ TEST
+→ DEBUG
+→ VERIFY
+→ DOCUMENT
+→ NEXT PHASE
+```
+
+Нельзя считать фазу завершённой только потому, что файлы созданы.
+
+Фаза считается завершённой только когда:
+
+* код реализован;
+* migrations работают;
+* backend запускается;
+* frontend собирается;
+* тесты проходят;
+* критические сценарии работают;
+* нет очевидных runtime errors;
+* документация соответствует реальности.
+
+---
+
+# 1. ПРОЕКТ
+
+## Название
+
+PulseForge
+
+## Тип продукта
+
+Multi-tenant SaaS для мониторинга webhook/event-интеграций.
+
+## Основная идея
+
+Пользователь создаёт workspace, подключает endpoint, получает webhook-события от внешних систем, а PulseForge:
+
+* принимает события;
+* сохраняет их;
+* валидирует;
+* классифицирует;
+* показывает историю;
+* считает метрики;
+* показывает ошибки;
+* позволяет повторно отправить webhook;
+* предоставляет журнал deliveries;
+* позволяет фильтровать события;
+* показывает здоровье интеграций.
+
+Сервис должен выглядеть как настоящий коммерческий MVP.
+
+---
+
+# 2. ОСНОВНАЯ ПРОБЛЕМА
+
+У небольшой SaaS-команды есть:
+
+* Stripe webhooks;
+* Telegram webhooks;
+* CRM events;
+* GitLab/GitHub webhooks;
+* собственные backend events;
+* платежные callbacks;
+* email events;
+* другие HTTP integrations.
+
+Когда webhook ломается, разработчику нужно:
+
+1. понять, пришло ли событие;
+2. когда оно пришло;
+3. какой payload был отправлен;
+4. какой ответ вернул endpoint;
+5. сколько раз была попытка;
+6. сколько времени занял запрос;
+7. можно ли повторить отправку;
+8. где ошибка;
+9. насколько часто endpoint ломается.
+
+PulseForge решает именно эту задачу.
+
+---
+
+# 3. MVP SCOPE
+
+MVP ОБЯЗАТЕЛЬНО должен включать:
+
+## Authentication
+
+* регистрация;
+* login;
+* logout;
+* refresh token/session;
+* password hashing;
+* password validation;
+* текущий пользователь;
+* session expiration;
+* protected routes.
+
+## Multi-tenancy
+
+* workspaces;
+* workspace members;
+* роли;
+* переключение workspace;
+* tenant isolation.
+
+## Roles
+
+Минимум:
+
+```text
+OWNER
+ADMIN
+MEMBER
+VIEWER
+```
+
+## Projects
+
+Workspace может содержать несколько projects.
+
+## Endpoints
+
+Каждый project может содержать несколько webhook endpoints.
+
+## Event ingestion
+
+Система должна принимать POST webhook:
+
+```text
+POST /api/v1/ingest/{public_endpoint_key}
+```
+
+## Event storage
+
+Сохранять:
+
+* event ID;
+* received timestamp;
+* headers;
+* payload;
+* source IP;
+* content type;
+* HTTP method;
+* endpoint;
+* project;
+* workspace;
+* processing status.
+
+## Delivery
+
+После получения event система должна отправлять его на configured target URL.
+
+## Delivery attempts
+
+Хранить:
+
+* attempt number;
+* start time;
+* end time;
+* duration;
+* response status;
+* response headers;
+* response body;
+* error;
+* success/failure.
+
+## Retry
+
+Настраиваемая политика retry.
+
+Минимум:
+
+```text
+MAX_RETRIES
+BACKOFF_SECONDS
+```
+
+## Event detail
+
+UI страницы события с:
+
+* payload;
+* headers;
+* metadata;
+* delivery history;
+* response;
+* errors.
+
+## Replay
+
+Пользователь может повторно отправить событие.
+
+## Analytics
+
+Минимум:
+
+* total events;
+* successful deliveries;
+* failed deliveries;
+* success rate;
+* avg response time;
+* p95 response time;
+* events by day;
+* failures by endpoint.
+
+## API
+
+REST API для:
+
+* auth;
+* workspaces;
+* members;
+* projects;
+* endpoints;
+* events;
+* deliveries;
+* analytics;
+* replay.
+
+## Dashboard
+
+Рабочий dashboard с:
+
+* metrics cards;
+* recent events;
+* failed deliveries;
+* endpoint health;
+* charts.
+
+## Audit log
+
+Хранить важные действия пользователей:
+
+* login;
+* logout;
+* project creation;
+* endpoint creation;
+* endpoint update;
+* replay;
+* member invite;
+* role change;
+* deletion.
+
+## Docker
+
+Проект должен запускаться через:
+
+```bash
+docker compose up --build
+```
+
+---
+
+# 4. ТЕХНОЛОГИЧЕСКИЙ СТЕК
+
+Используй следующий стек.
+
+## Backend
+
+Python 3.12+
+
+FastAPI
+
+SQLAlchemy 2.x
+
+Alembic
+
+Pydantic v2
+
+PostgreSQL
+
+Redis
+
+Celery
+
+Pytest
+
+httpx
+
+## Frontend
+
+Vue 3
+
+TypeScript
+
+Vite
+
+Pinia
+
+Vue Router
+
+Axios
+
+Chart.js или ECharts
+
+## Infrastructure
+
+Docker
+
+Docker Compose
+
+Nginx
+
+Redis
+
+PostgreSQL
+
+Celery worker
+
+Celery beat при необходимости
+
+## Code quality
+
+Ruff
+
+Pytest
+
+MyPy — если не создаёт чрезмерный overhead
+
+ESLint
+
+Prettier
+
+TypeScript strict mode
+
+---
+
+# 5. АРХИТЕКТУРА
+
+Используй следующую приблизительную структуру:
+
+```text
+pulseforge/
+│
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   ├── core/
+│   │   ├── db/
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── workers/
+│   │   ├── repositories/
+│   │   └── main.py
+│   │
+│   ├── tests/
+│   ├── alembic/
+│   ├── pyproject.toml
+│   └── Dockerfile
+│
+├── frontend/
+│   ├── src/
+│   │   ├── api/
+│   │   ├── components/
+│   │   ├── layouts/
+│   │   ├── pages/
+│   │   ├── router/
+│   │   ├── stores/
+│   │   ├── types/
+│   │   └── utils/
+│   ├── package.json
+│   └── Dockerfile
+│
+├── nginx/
+│   └── nginx.conf
+│
+├── docker-compose.yml
+├── .env.example
+├── Makefile
+├── README.md
+└── docs/
+```
+
+Не обязательно слепо соблюдать дерево, если архитектурно более чистое решение требует другого разбиения.
+
+---
+
+# 6. DATABASE MODEL
+
+Создай следующие основные сущности.
+
+---
+
+## User
+
+Поля:
+
+```text
+id UUID PK
+email
+password_hash
+first_name
+last_name
+is_active
+created_at
+updated_at
+last_login_at
+```
+
+Email unique.
+
+---
+
+## Workspace
+
+```text
+id UUID PK
+name
+slug
+created_at
+updated_at
+```
+
+Slug unique.
+
+---
+
+## WorkspaceMember
+
+```text
+id UUID PK
+workspace_id
+user_id
+role
+created_at
+updated_at
+```
+
+Unique:
+
+```text
+workspace_id + user_id
+```
+
+---
+
+## Project
+
+```text
+id UUID PK
+workspace_id
+name
+slug
+description
+is_active
+created_at
+updated_at
+```
+
+---
+
+## Endpoint
+
+```text
+id UUID PK
+project_id
+name
+public_key
+target_url
+secret
+is_active
+timeout_seconds
+max_retries
+retry_backoff_seconds
+created_at
+updated_at
+last_event_at
+```
+
+`public_key` уникальный.
+
+Secret никогда не возвращать в API после первоначального создания.
+
+---
+
+## Event
+
+```text
+id UUID PK
+endpoint_id
+event_type
+request_method
+content_type
+headers JSONB
+payload JSONB
+source_ip
+received_at
+status
+```
+
+Статусы:
+
+```text
+RECEIVED
+PROCESSING
+DELIVERED
+FAILED
+PARTIAL_FAILURE
+```
+
+---
+
+## Delivery
+
+```text
+id UUID PK
+event_id
+attempt_number
+status
+started_at
+finished_at
+duration_ms
+response_status
+response_headers JSONB
+response_body
+error_message
+```
+
+---
+
+## AuditLog
+
+```text
+id UUID PK
+workspace_id
+user_id nullable
+action
+entity_type
+entity_id nullable
+metadata JSONB
+ip_address
+created_at
+```
+
+---
+
+# 7. TENANT ISOLATION
+
+Это критически важно.
+
+Пользователь workspace A никогда не должен получить данные workspace B.
+
+Запрещено:
+
+```text
+GET /events/{event_id}
+```
+
+просто искать event по ID без проверки tenant scope.
+
+Всегда проверяй:
+
+```text
+user
+→ membership
+→ workspace
+→ project
+→ endpoint
+→ event
+```
+
+Сделай reusable authorization/service layer.
+
+Создай понятные механизмы:
+
+```python
+require_workspace_access(...)
+require_project_access(...)
+require_endpoint_access(...)
+```
+
+Не дублируй хаотично authorization code во всех endpoint'ах.
+
+---
+
+# 8. AUTHENTICATION
+
+Реализовать:
+
+```text
+POST /api/v1/auth/register
+POST /api/v1/auth/login
+POST /api/v1/auth/logout
+POST /api/v1/auth/refresh
+GET  /api/v1/auth/me
+```
+
+Предпочтительный механизм:
+
+* access token;
+* refresh token;
+* secure cookie или безопасный token transport;
+* bcrypt/argon2 password hashing.
+
+Не хранить plaintext passwords.
+
+Добавить:
+
+* brute-force protection;
+* basic rate limiting;
+* validation;
+* нормальные HTTP error responses.
+
+---
+
+# 9. ROLE-BASED ACCESS CONTROL
+
+## OWNER
+
+Полный доступ.
+
+## ADMIN
+
+Полный operational access, кроме transfer ownership.
+
+## MEMBER
+
+Может:
+
+* смотреть данные;
+* создавать endpoints;
+* replay events;
+* изменять operational configuration.
+
+Но не может:
+
+* удалять workspace;
+* управлять владельцем;
+* менять owner;
+* удалять пользователей с правами выше своих.
+
+## VIEWER
+
+Read-only.
+
+---
+
+# 10. API RESPONSE FORMAT
+
+Используй консистентный формат ошибок.
+
+Например:
+
+```json
+{
+  "error": {
+    "code": "ENDPOINT_NOT_FOUND",
+    "message": "Endpoint does not exist"
+  }
+}
+```
+
+Для validation:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request",
+    "details": {}
+  }
+}
+```
+
+HTTP status codes должны соответствовать ситуации.
+
+---
+
+# 11. WEBHOOK INGESTION
+
+Главный endpoint:
+
+```text
+POST /api/v1/ingest/{public_key}
+```
+
+Pipeline:
+
+```text
+HTTP request
+↓
+resolve endpoint
+↓
+validate endpoint active
+↓
+store raw event
+↓
+return fast response
+↓
+enqueue delivery task
+```
+
+**Важно:**
+
+Нельзя синхронно держать webhook request открытым, пока target endpoint отвечает.
+
+Приём webhook должен быть быстрым.
+
+API должно возвращать примерно:
+
+```json
+{
+  "event_id": "...",
+  "status": "accepted"
+}
+```
+
+и HTTP 202.
+
+---
+
+# 12. WEBHOOK PAYLOAD
+
+Поддержать:
+
+```text
+application/json
+application/x-www-form-urlencoded
+text/plain
+```
+
+Но основная модель — JSON.
+
+Если JSON невалидный:
+
+* payload сохранить как raw text;
+* content_type сохранить;
+* event всё равно сохранить.
+
+Не терять входящее событие из-за ошибки JSON parsing.
+
+---
+
+# 13. DELIVERY ENGINE
+
+Celery task:
+
+```text
+deliver_event(event_id)
+```
+
+Логика:
+
+```text
+load event
+load endpoint
+perform HTTP request
+create delivery record
+record result
+```
+
+Timeout обязателен.
+
+Никогда не позволяй target endpoint зависнуть навечно.
+
+---
+
+# 14. RETRY ENGINE
+
+Retry strategy:
+
+```text
+attempt 1
+↓
+failure
+↓
+delay
+↓
+attempt 2
+↓
+failure
+↓
+delay
+↓
+attempt 3
+```
+
+Не делать бесконечные retry.
+
+Рекомендуемый default:
+
+```text
+max_retries = 3
+backoff = 5 sec
+```
+
+Но считать эти значения configuration defaults, а не hardcode.
+
+Классифицируй ошибки:
+
+### Retryable
+
+* timeout;
+* connection reset;
+* connection refused;
+* 408;
+* 429;
+* 500;
+* 502;
+* 503;
+* 504.
+
+### Non-retryable
+
+* 400;
+* 401;
+* 403;
+* 404;
+* 422.
+
+---
+
+# 15. IDEMPOTENCY
+
+Одинаковый event не должен бесконечно создавать дубликаты.
+
+Создай понятную event identifier strategy.
+
+Если клиент передаёт:
+
+```text
+X-Event-ID
+```
+
+используй его.
+
+В противном случае генерируй UUID.
+
+Продумай unique constraint.
+
+---
+
+# 16. SIGNATURE VALIDATION
+
+Добавить возможность секретного signing.
+
+Например:
+
+```text
+X-PulseForge-Signature
+```
+
+Использовать HMAC SHA-256.
+
+Signature вычисляется по raw request body.
+
+Нельзя сначала сериализовать JSON заново и только потом вычислять подпись.
+
+---
+
+# 17. REPLAY
+
+Пользователь должен иметь возможность:
+
+```text
+Replay event
+```
+
+Replay должен:
+
+* создавать новую delivery execution;
+* не менять original event;
+* фиксироваться в audit log;
+* возвращать новый delivery identifier.
+
+Нельзя просто «перезаписать» старую delivery.
+
+---
+
+# 18. ANALYTICS
+
+Создать сервис analytics.
+
+Метрики:
+
+```text
+events_total
+events_success
+events_failed
+delivery_success_rate
+avg_response_time
+p95_response_time
+```
+
+Фильтры:
+
+```text
+workspace
+project
+endpoint
+date_from
+date_to
+event_status
+```
+
+Dashboard:
+
+```text
+last 24h
+last 7d
+last 30d
+```
+
+---
+
+# 19. EVENT LIST
+
+UI:
+
+```text
+Events
+```
+
+Колонки:
+
+```text
+Timestamp
+Event ID
+Type
+Endpoint
+Status
+Delivery
+Duration
+```
+
+Фильтры:
+
+* status;
+* endpoint;
+* event type;
+* date;
+* search.
+
+Pagination обязательна.
+
+Не загружать 10 000 записей сразу.
+
+---
+
+# 20. EVENT DETAIL
+
+Страница:
+
+```text
+/events/:id
+```
+
+Sections:
+
+### Overview
+
+* ID
+* type
+* timestamp
+* status
+* source IP
+
+### Request
+
+* method
+* headers
+* payload
+
+### Deliveries
+
+Timeline:
+
+```text
+Attempt 1 — 500 — 102ms
+Attempt 2 — 500 — 94ms
+Attempt 3 — 200 — 88ms
+```
+
+### Replay
+
+Button:
+
+```text
+Replay Event
+```
+
+---
+
+# 21. ENDPOINT HEALTH
+
+Для каждого endpoint отображать:
+
+```text
+Health: Healthy / Degraded / Down
+```
+
+Определение можно сделать простым:
+
+```text
+Healthy:
+success rate >= 99%
+
+Degraded:
+95% <= success rate < 99%
+
+Down:
+success rate < 95%
+```
+
+Период:
+
+последние 24 часа.
+
+---
+
+# 22. DASHBOARD
+
+Главная страница workspace.
+
+Сверху:
+
+```text
+Total Events
+Successful Deliveries
+Failed Deliveries
+Success Rate
+Avg Response
+```
+
+Ниже:
+
+### Events chart
+
+Line chart.
+
+### Delivery success chart
+
+Bar/line chart.
+
+### Endpoint health
+
+List:
+
+```text
+Endpoint
+Status
+Success Rate
+Avg Latency
+Last Event
+```
+
+### Recent failures
+
+List of failed events.
+
+---
+
+# 23. FRONTEND ROUTES
+
+Минимум:
+
+```text
+/login
+/register
+/dashboard
+/events
+/events/:id
+/projects
+/projects/:id
+/endpoints
+/endpoints/:id
+/settings/workspace
+/settings/members
+/settings/profile
+```
+
+---
+
+# 24. UI/UX
+
+Используй аккуратный modern SaaS dashboard.
+
+Не делай:
+
+* огромные градиенты;
+* ненужные 3D элементы;
+* декоративный шум;
+* сложные анимации;
+* псевдо-AI visual garbage.
+
+Приоритет:
+
+```text
+clarity
+hierarchy
+readability
+speed
+consistency
+```
+
+Desktop-first, но интерфейс должен быть usable на tablet.
+
+---
+
+# 25. DESIGN SYSTEM
+
+Используй:
+
+* neutral background;
+* white cards;
+* subtle borders;
+* moderate radius;
+* clear typography;
+* consistent spacing;
+* semantic statuses.
+
+Status colors:
+
+```text
+success
+warning
+danger
+info
+neutral
+```
+
+Не надо делать каждый элемент разноцветным.
+
+---
+
+# 26. FRONTEND STATE
+
+Использовать Pinia.
+
+Stores:
+
+```text
+authStore
+workspaceStore
+projectStore
+endpointStore
+eventStore
+analyticsStore
+```
+
+Не складывать всё в один giant store.
+
+---
+
+# 27. FRONTEND API LAYER
+
+Создать:
+
+```text
+src/api/client.ts
+src/api/auth.ts
+src/api/workspaces.ts
+src/api/projects.ts
+src/api/endpoints.ts
+src/api/events.ts
+src/api/analytics.ts
+```
+
+Axios instance должен:
+
+* добавлять auth;
+* обрабатывать 401;
+* refresh token;
+* logout при окончательном истечении session.
+
+---
+
+# 28. LOADING / ERROR STATES
+
+Каждая страница должна иметь:
+
+* loading state;
+* empty state;
+* error state;
+* retry option.
+
+Запрещено показывать просто пустой белый экран.
+
+---
+
+# 29. EMPTY STATES
+
+Например:
+
+```text
+No events yet
+Send a request to your webhook endpoint to see the first event.
+```
+
+Кнопка:
+
+```text
+Create endpoint
+```
+
+---
+
+# 30. ERROR HANDLING
+
+Backend:
+
+* domain exceptions;
+* consistent API errors;
+* logging;
+* request ID.
+
+Frontend:
+
+* global error handler;
+* toast notifications;
+* local validation errors.
+
+Никогда не показывать пользователю Python traceback.
+
+---
+
+# 31. OBSERVABILITY
+
+Добавить structured logging.
+
+Каждый request должен иметь:
+
+```text
+request_id
+```
+
+Логи должны позволять отследить:
+
+```text
+request
+→ event
+→ celery task
+→ delivery
+```
+
+Добавь correlation ID.
+
+---
+
+# 32. SECURITY
+
+Минимальные требования:
+
+* password hashing;
+* JWT/session security;
+* CORS configuration;
+* trusted hosts;
+* input validation;
+* SQL injection protection;
+* XSS-safe rendering;
+* CSRF protection там, где применимо;
+* secrets через environment;
+* rate limiting;
+* request body limits;
+* timeout на outbound HTTP;
+* SSRF mitigation.
+
+## SSRF
+
+Target URL нельзя blindly запрашивать.
+
+Минимум:
+
+* block localhost;
+* block private IPv4 ranges;
+* block loopback;
+* block link-local;
+* validate schemes;
+* allow only http/https.
+
+Рассмотреть DNS rebinding protection.
+
+---
+
+# 33. RATE LIMITING
+
+Минимум:
+
+## Auth
+
+Ограничить:
+
+```text
+login attempts
+register attempts
+```
+
+## Webhook ingestion
+
+Per endpoint public key rate limit.
+
+## Replay
+
+Per user/workspace rate limit.
+
+Можно использовать Redis.
+
+---
+
+# 34. WEBHOOK BODY LIMIT
+
+Установить разумный лимит:
+
+```text
+1 MB
+```
+
+Если payload превышает лимит:
+
+```text
+413 Payload Too Large
+```
+
+Не загружать бесконечные тела в RAM.
+
+---
+
+# 35. CELERY
+
+Создать отдельный worker.
+
+Task names:
+
+```text
+events.deliver
+events.retry
+analytics.aggregate
+```
+
+Не создавать один giant task, который делает всё.
+
+---
+
+# 36. DATABASE INDEXES
+
+Создать индексы минимум на:
+
+```text
+workspace_id
+project_id
+endpoint_id
+received_at
+event status
+delivery status
+event_id
+public_key
+created_at
+```
+
+Для event listings и analytics подумать о composite indexes.
+
+---
+
+# 37. MIGRATIONS
+
+Все изменения БД — через Alembic.
+
+Никаких:
+
+```text
+create_all()
+```
+
+в production startup.
+
+---
+
+# 38. TESTING STRATEGY
+
+Использовать pytest.
+
+## Unit tests
+
+Покрыть:
+
+* auth service;
+* RBAC;
+* retry logic;
+* signature generation;
+* signature validation;
+* analytics calculations;
+* health calculation;
+* SSRF validation.
+
+## Integration tests
+
+Покрыть:
+
+* register;
+* login;
+* workspace creation;
+* project creation;
+* endpoint creation;
+* webhook ingestion;
+* event retrieval;
+* replay;
+* member permissions.
+
+## Delivery tests
+
+Использовать mock HTTP server.
+
+Проверить:
+
+```text
+200
+500 → retry
+503 → retry
+400 → no retry
+timeout → retry
+```
+
+---
+
+# 39. TARGET TEST COVERAGE
+
+Не нужно искусственно добиваться 100%.
+
+Цель:
+
+```text
+critical business logic >= 80%
+overall meaningful coverage >= 70%
+```
+
+Главное — покрыть поведение, а не количество строк.
+
+---
+
+# 40. END-TO-END TEST
+
+Создай сценарий:
+
+```text
+register
+↓
+login
+↓
+workspace created
+↓
+create project
+↓
+create endpoint
+↓
+POST webhook
+↓
+event appears
+↓
+worker executes delivery
+↓
+delivery succeeds
+↓
+dashboard metrics update
+↓
+replay event
+↓
+second delivery appears
+```
+
+Этот сценарий должен реально работать.
+
+---
+
+# 41. TEST WEBHOOK TARGET
+
+Создай development-only endpoint/service:
+
+```text
+mock-target
+```
+
+Он должен позволять тестировать:
+
+```text
+200
+500
+503
+timeout
+```
+
+Можно реализовать как отдельный lightweight service в docker-compose.
+
+---
+
+# 42. DOCKER COMPOSE
+
+Сервисы:
+
+```text
+postgres
+redis
+backend
+worker
+frontend
+nginx
+mock-target
+```
+
+Пример workflow:
+
+```bash
+docker compose up --build
+```
+
+После запуска:
+
+```text
+frontend: http://localhost
+api:      http://localhost/api
+docs:     http://localhost/api/docs
+```
+
+---
+
+# 43. ENVIRONMENT
+
+Создать:
+
+```text
+.env.example
+```
+
+Минимум:
+
+```text
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
+DATABASE_URL
+REDIS_URL
+
+JWT_SECRET
+JWT_ACCESS_EXPIRE_MINUTES
+JWT_REFRESH_EXPIRE_DAYS
+
+CORS_ORIGINS
+
+APP_ENV
+LOG_LEVEL
+
+MAX_WEBHOOK_BODY_SIZE
+
+RATE_LIMIT_ENABLED
+```
+
+Не хардкодить secrets.
+
+---
+
+# 44. SEED DATA
+
+Создать development seed.
+
+При необходимости seed должен создавать:
+
+```text
+demo user
+demo workspace
+demo project
+2 endpoints
+sample events
+sample deliveries
+sample audit logs
+```
+
+Credentials должны быть очевидно development-only.
+
+Например:
+
+```text
+demo@example.local
+```
+
+Не использовать реальные production-like passwords.
+
+---
+
+# 45. API DOCUMENTATION
+
+FastAPI OpenAPI должна содержать:
+
+* descriptions;
+* tags;
+* examples;
+* response codes;
+* schemas.
+
+Swagger должен быть usable.
+
+---
+
+# 46. README
+
+README должен содержать:
+
+## Overview
+
+Что это.
+
+## Architecture
+
+Как работает.
+
+## Requirements
+
+Что нужно.
+
+## Quickstart
+
+```bash
+docker compose up --build
+```
+
+## Environment
+
+Описание env variables.
+
+## Development
+
+Команды.
+
+## Testing
+
+Команды.
+
+## API
+
+Swagger URL.
+
+## Webhook example
+
+Например:
+
+```bash
+curl -X POST \
+  http://localhost/api/v1/ingest/abc123 \
+  -H "Content-Type: application/json" \
+  -H "X-Event-ID: test-001" \
+  -d '{"type":"payment.created","amount":100}'
+```
+
+## Troubleshooting
+
+Основные проблемы.
+
+---
+
+# 47. MAKEFILE
+
+Сделай удобные команды:
+
+```text
+make up
+make down
+make build
+make test
+make lint
+make format
+make migrate
+make migration
+make seed
+make logs
+make shell
+```
+
+Команды должны реально работать.
+
+---
+
+# 48. DEVELOPMENT CONVENTIONS
+
+Python:
+
+* type hints;
+* async FastAPI handlers;
+* clear service boundaries;
+* repository/service layer where useful;
+* no huge 1000-line files.
+
+Frontend:
+
+* TypeScript;
+* Composition API;
+* composables;
+* no giant monolithic App.vue.
+
+---
+
+# 49. НЕ НАДО OVERENGINEERING
+
+Это MVP.
+
+Не добавляй:
+
+* Kafka;
+* Kubernetes;
+* microservices;
+* event sourcing;
+* GraphQL;
+* Elasticsearch;
+* ClickHouse;
+* Terraform;
+* complex feature flags;
+* distributed tracing infrastructure;
+* multi-region architecture.
+
+Если можно сделать проще — делай проще.
+
+---
+
+# 50. BUSINESS RULES
+
+## Workspace
+
+Workspace must have at least one OWNER.
+
+## Last owner
+
+Нельзя удалить последнего owner.
+
+## Viewer
+
+Viewer не может:
+
+* create endpoint;
+* replay;
+* change settings;
+* invite members.
+
+## Disabled endpoint
+
+Disabled endpoint:
+
+* не принимает новые events;
+* уже полученные events можно просматривать;
+* replay disabled endpoint запрещён или должен явно сообщить причину.
+
+## Deleted project
+
+Для MVP лучше use soft-delete, где это разумно.
+
+Не уничтожать event history случайно.
+
+---
+
+# 51. AUDIT EVENTS
+
+Создать enum:
+
+```text
+USER_REGISTERED
+USER_LOGIN
+USER_LOGOUT
+
+WORKSPACE_CREATED
+WORKSPACE_UPDATED
+
+MEMBER_INVITED
+MEMBER_ROLE_CHANGED
+MEMBER_REMOVED
+
+PROJECT_CREATED
+PROJECT_UPDATED
+PROJECT_DELETED
+
+ENDPOINT_CREATED
+ENDPOINT_UPDATED
+ENDPOINT_DISABLED
+ENDPOINT_ENABLED
+
+EVENT_REPLAYED
+```
+
+---
+
+# 52. ANALYTICS IMPLEMENTATION
+
+На MVP не надо строить отдельный data warehouse.
+
+Считать напрямую из PostgreSQL с разумными запросами.
+
+Если queries становятся тяжёлыми:
+
+* add indexes;
+* cache short-lived metrics via Redis;
+* aggregate selectively.
+
+Не оптимизировать преждевременно.
+
+---
+
+# 53. FRONTEND TABLE PERFORMANCE
+
+Для event list:
+
+* server-side pagination;
+* page size 25/50/100;
+* no client-side loading of entire dataset.
+
+---
+
+# 54. EVENT PAYLOAD VIEWER
+
+JSON payload показывать через formatted JSON viewer.
+
+Добавить:
+
+```text
+copy
+expand
+collapse
+```
+
+Но не использовать `v-html` для arbitrary user payload.
+
+---
+
+# 55. DELIVERY RESPONSE VIEWER
+
+Response body показывать safely.
+
+Если большой body:
+
+```text
+truncate
+```
+
+и дать возможность раскрыть.
+
+---
+
+# 56. TIME HANDLING
+
+Все timestamps в backend хранить UTC.
+
+Frontend отображает locale-aware.
+
+API использовать ISO 8601.
+
+---
+
+# 57. DELETION POLICY
+
+MVP не требует сложного retention engine.
+
+Но модель должна быть готова к нему.
+
+Добавь архитектурную возможность:
+
+```text
+retention_days
+```
+
+на workspace или project.
+
+Фактическую автоматическую очистку можно оставить для future phase, если это мешает MVP.
+
+---
+
+# 58. PHASE PLAN
+
+## PHASE 0 — REPOSITORY INITIALIZATION
+
+Создать:
+
+* git structure;
+* backend;
+* frontend;
+* Docker;
+* environment;
+* README;
+* Makefile.
+
+### Acceptance
+
+```text
+docker compose up --build
+```
+
+должен успешно запуститься.
+
+---
+
+# 59. PHASE 1 — DATABASE + CORE BACKEND
+
+Сделать:
+
+* SQLAlchemy;
+* models;
+* Alembic;
+* PostgreSQL connection;
+* repositories;
+* base config.
+
+### Acceptance
+
+* migrations up;
+* migrations down;
+* test DB;
+* seed.
+
+---
+
+# 60. PHASE 2 — AUTH
+
+Сделать:
+
+* registration;
+* login;
+* logout;
+* refresh;
+* current user.
+
+### Acceptance
+
+Пользователь может:
+
+```text
+register
+login
+access protected endpoint
+refresh
+logout
+```
+
+---
+
+# 61. PHASE 3 — WORKSPACE / RBAC
+
+Сделать:
+
+* workspace;
+* members;
+* roles;
+* authorization.
+
+### Acceptance
+
+Разные роли реально ограничены.
+
+Создай тесты на matrix:
+
+```text
+OWNER
+ADMIN
+MEMBER
+VIEWER
+```
+
+---
+
+# 62. PHASE 4 — PROJECTS + ENDPOINTS
+
+Сделать CRUD.
+
+### Acceptance
+
+User can:
+
+```text
+create project
+create endpoint
+edit endpoint
+disable endpoint
+list endpoints
+```
+
+---
+
+# 63. PHASE 5 — WEBHOOK INGESTION
+
+Сделать:
+
+```text
+POST /ingest/{public_key}
+```
+
+### Acceptance
+
+Request:
+
+```json
+{
+  "type": "test.event"
+}
+```
+
+создаёт Event.
+
+API returns 202.
+
+---
+
+# 64. PHASE 6 — DELIVERY ENGINE
+
+Добавить Celery.
+
+### Acceptance
+
+После ingestion:
+
+```text
+event
+→ Celery
+→ mock-target
+→ delivery record
+```
+
+---
+
+# 65. PHASE 7 — RETRIES
+
+Сделать:
+
+```text
+5xx retry
+timeout retry
+429 retry
+4xx no retry
+```
+
+### Acceptance
+
+Тесты покрывают все перечисленные случаи.
+
+---
+
+# 66. PHASE 8 — EVENT UI
+
+Создать:
+
+* event list;
+* filters;
+* pagination;
+* detail page.
+
+---
+
+# 67. PHASE 9 — DASHBOARD
+
+Создать:
+
+* metrics;
+* charts;
+* endpoint health;
+* failures.
+
+---
+
+# 68. PHASE 10 — REPLAY
+
+Добавить replay.
+
+---
+
+# 69. PHASE 11 — AUDIT
+
+Добавить audit log backend + UI.
+
+---
+
+# 70. PHASE 12 — SECURITY HARDENING
+
+Проверить:
+
+* auth;
+* RBAC;
+* tenant isolation;
+* SSRF;
+* rate limits;
+* payload limits;
+* secrets;
+* CORS;
+* XSS;
+* SQL injection;
+* timeout handling.
+
+---
+
+# 71. PHASE 13 — TEST HARDENING
+
+Проверить:
+
+* unit;
+* integration;
+* end-to-end;
+* permission matrix;
+* retry engine;
+* analytics;
+* replay.
+
+---
+
+# 72. PHASE 14 — UX POLISH
+
+Исправить:
+
+* spacing;
+* loading;
+* errors;
+* empty states;
+* navigation;
+* responsive issues.
+
+Не добавлять бессмысленную анимацию.
+
+---
+
+# 73. PHASE 15 — FINAL AUDIT
+
+Проведи полный аудит проекта.
+
+Проверить:
+
+## Backend
+
+* startup;
+* migrations;
+* auth;
+* authorization;
+* error handling;
+* database indexes;
+* race conditions;
+* transactions.
+
+## Frontend
+
+* build;
+* routing;
+* auth persistence;
+* API errors;
+* loading states;
+* empty states.
+
+## Infrastructure
+
+* docker compose;
+* env;
+* health checks;
+* service dependencies.
+
+## Security
+
+* SSRF;
+* secrets;
+* auth;
+* isolation;
+* input validation.
+
+## Testing
+
+* full suite;
+* flaky tests;
+* broken tests.
+
+---
+
+# 74. HEALTH ENDPOINTS
+
+Backend:
+
+```text
+GET /health
+GET /health/ready
+```
+
+`/health` checks application process.
+
+`/health/ready` verifies:
+
+* PostgreSQL;
+* Redis.
+
+Docker healthchecks should use these.
+
+---
+
+# 75. TRANSACTION SAFETY
+
+Carefully determine transaction boundaries.
+
+Example:
+
+Webhook ingestion:
+
+```text
+receive
+→ validate endpoint
+→ create event
+→ commit
+→ enqueue delivery
+```
+
+Не enqueue task до гарантированного persistence event.
+
+Избегай ситуации:
+
+```text
+task starts
+→ event not committed
+→ task cannot find event
+```
+
+---
+
+# 76. RACE CONDITIONS
+
+Особенно проверить:
+
+* duplicate event IDs;
+* concurrent replay;
+* concurrent endpoint updates;
+* member role changes;
+* analytics cache.
+
+---
+
+# 77. IDEMPOTENT TASKS
+
+Celery tasks должны безопасно переживать повторный запуск.
+
+Если task уже успешно завершил delivery, duplicate worker execution не должен приводить к неконтролируемому повтору там, где это можно предотвратить.
+
+---
+
+# 78. FAILURE BEHAVIOR
+
+Если target endpoint:
+
+```text
+timeout
+```
+
+delivery status:
+
+```text
+FAILED
+```
+
+и retry, если attempts left.
+
+Если retries exhausted:
+
+```text
+FAILED_PERMANENTLY
+```
+
+Добавь эту семантику в модель/enum, если она полезна.
+
+---
+
+# 79. OBSERVABILITY REQUIREMENT
+
+Для каждой delivery можно восстановить цепочку:
+
+```text
+workspace_id
+project_id
+endpoint_id
+event_id
+delivery_id
+request_id
+```
+
+Логи не должны быть хаотичными.
+
+---
+
+# 80. QUALITY BAR
+
+Код должен выглядеть так, будто его через неделю будет поддерживать другая команда.
+
+Запрещены:
+
+```text
+foo.py
+test2.py
+temp.py
+utils_final.py
+helper_new.py
+```
+
+если они не имеют ясного назначения.
+
+Не используй названия:
+
+```text
+data
+data2
+stuff
+obj
+tmp
+```
+
+там, где можно нормальные доменные имена.
+
+---
+
+# 81. ERROR CODES
+
+Создать backend error code enum.
+
+Минимум:
+
+```text
+INVALID_CREDENTIALS
+EMAIL_ALREADY_EXISTS
+UNAUTHORIZED
+FORBIDDEN
+WORKSPACE_NOT_FOUND
+PROJECT_NOT_FOUND
+ENDPOINT_NOT_FOUND
+EVENT_NOT_FOUND
+INVALID_SIGNATURE
+PAYLOAD_TOO_LARGE
+RATE_LIMITED
+INVALID_TARGET_URL
+ENDPOINT_DISABLED
+REPLAY_NOT_ALLOWED
+```
+
+---
+
+# 82. FRONTEND UX DETAILS
+
+Sidebar:
+
+```text
+Dashboard
+Events
+Projects
+Endpoints
+Audit Log
+Settings
+```
+
+Workspace selector сверху.
+
+User menu снизу/сверху.
+
+Breadcrumbs на detail pages.
+
+---
+
+# 83. DASHBOARD INITIAL STATE
+
+Если данных мало:
+
+Dashboard должен всё равно выглядеть нормально.
+
+Example:
+
+```text
+0 events
+0 deliveries
+0% success
+No traffic yet
+```
+
+Но интерфейс не должен казаться сломанным.
+
+---
+
+# 84. DEMO FLOW
+
+После seed пользователь должен суметь открыть dashboard и увидеть:
+
+* sample traffic;
+* charts;
+* successful delivery;
+* failed delivery;
+* endpoint health.
+
+---
+
+# 85. DEVELOPMENT TOOLING
+
+Добавить:
+
+```text
+ruff
+pytest
+eslint
+prettier
+```
+
+В Makefile:
+
+```bash
+make check
+```
+
+которая запускает:
+
+```text
+backend lint
+backend tests
+frontend lint
+frontend build
+```
+
+---
+
+# 86. CI PREPARATION
+
+Даже если GitHub/GitLab CI фактически не настроен, подготовь конфиги при разумной необходимости.
+
+Минимум pipeline:
+
+```text
+lint
+test
+build
+```
+
+---
+
+# 87. NO EXTERNAL DEPENDENCY ASSUMPTION
+
+MVP должен полностью работать локально.
+
+Не требовать:
+
+* Stripe;
+* AWS;
+* S3;
+* Cloudflare;
+* SendGrid;
+* Auth0.
+
+Можно предусмотреть extension points, но MVP не должен зависеть от них.
+
+---
+
+# 88. FUTURE EXTENSIONS
+
+Не реализовывать сейчас, только архитектурно не закрывать возможность:
+
+```text
+team invitations by email
+custom domains
+billing
+Stripe
+Slack notifications
+email alerts
+API keys
+multiple webhook signatures
+event filtering rules
+retention policies
+S3 archive
+advanced analytics
+alert rules
+scheduled replays
+webhook transformations
+IP allowlists
+OpenTelemetry
+```
+
+---
+
+# 89. AUTONOMOUS EXECUTION PROTOCOL
+
+После получения этого ТЗ:
+
+### STEP 1
+
+Осмотри repository.
+
+Если пусто — создай проект.
+
+Если часть проекта существует — не уничтожай рабочий код, а адаптируй.
+
+### STEP 2
+
+Определи:
+
+```text
+current state
+missing components
+highest priority blockers
+```
+
+### STEP 3
+
+Составь внутренний implementation plan.
+
+Не проси пользователя подтвердить его.
+
+### STEP 4
+
+Начни с Phase 0.
+
+### STEP 5
+
+После каждой фазы:
+
+```text
+run tests
+run lint
+run build
+fix failures
+```
+
+### STEP 6
+
+Продолжай следующую фазу автоматически.
+
+---
+
+# 90. КОГДА МОЖНО ОСТАНОВИТЬСЯ
+
+Только если:
+
+1. MVP полностью реализован;
+2. acceptance criteria выполнены;
+3. tests проходят;
+4. frontend build проходит;
+5. Docker startup проходит;
+6. database migrations проходят;
+7. demo flow проходит;
+8. security audit завершён;
+9. README соответствует проекту.
+
+---
+
+# 91. КОГДА НЕЛЬЗЯ ОСТАНАВЛИВАТЬСЯ
+
+Не останавливайся из-за:
+
+* отсутствия красивого UI;
+* небольшого lint warning;
+* ошибки теста;
+* неправильной миграции;
+* missing import;
+* типовой ошибки;
+* failing build;
+* отсутствующего environment variable;
+* неправильного Docker dependency;
+* broken API contract.
+
+Исправляй.
+
+---
+
+# 92. ПРАВИЛО ДЛЯ НЕИЗВЕСТНОСТИ
+
+Если встречается неоднозначность:
+
+1. выбери наиболее простое разумное решение;
+2. зафиксируй его в коде/README;
+3. продолжи работу.
+
+Не задавай вопрос пользователю, если можно принять инженерное решение без разрушения архитектуры.
+
+---
+
+# 93. ПРАВИЛО ПРО ИЗМЕНЕНИЕ АРХИТЕКТУРЫ
+
+Перед существенным архитектурным изменением спроси себя:
+
+```text
+Is this necessary for MVP?
+```
+
+Если нет — не делай.
+
+Если да — реализуй.
+
+---
+
+# 94. ПРАВИЛО ПРО TODO
+
+TODO разрешён только для явно обозначенных future features.
+
+Запрещено:
+
+```python
+# TODO implement
+```
+
+в core MVP functionality.
+
+---
+
+# 95. FINAL ACCEPTANCE SCENARIO
+
+Автономно воспроизведи следующий сценарий:
+
+```text
+1. Start docker compose
+2. Run migrations
+3. Seed demo data
+4. Open frontend
+5. Login
+6. Open dashboard
+7. Create project
+8. Create endpoint
+9. Copy public webhook URL
+10. Send webhook with curl
+11. Verify HTTP 202
+12. Verify Event exists
+13. Verify Celery task executed
+14. Verify Delivery exists
+15. Verify successful response
+16. Open Event detail
+17. Verify payload
+18. Verify headers
+19. Verify delivery timeline
+20. Replay event
+21. Verify second delivery
+22. Trigger target 500
+23. Verify retry
+24. Verify final failure
+25. Open dashboard
+26. Verify metrics
+27. Change member role
+28. Verify authorization
+29. Verify viewer cannot replay
+30. Run full test suite
+31. Run lint
+32. Build frontend
+33. Restart stack from clean state
+34. Verify migrations and seed
+```
+
+Если любой пункт ломается — исправь и повтори.
+
+---
+
+# 96. FINAL DELIVERABLES
+
+К окончанию работы должны существовать:
+
+```text
+working backend
+working frontend
+working docker-compose
+database migrations
+tests
+seed script
+README
+.env.example
+Makefile
+OpenAPI
+security protections
+demo environment
+```
+
+---
+
+# 97. FINAL REPORT
+
+После фактического завершения implementation создай:
+
+```text
+FINAL_REPORT.md
+```
+
+Содержимое:
+
+## Implemented
+
+Что реально сделано.
+
+## Architecture
+
+Краткое описание.
+
+## Database
+
+Сущности и связи.
+
+## API
+
+Основные endpoints.
+
+## Frontend
+
+Основные страницы.
+
+## Testing
+
+Какие тесты есть.
+
+## Security
+
+Какие меры реализованы.
+
+## Known Limitations
+
+Только реальные ограничения.
+
+## Future Improvements
+
+Что можно делать дальше.
+
+---
+
+# 98. FINAL COMMAND
+
+Начинай реализацию немедленно.
+
+Не отвечай только планом.
+
+Не пиши:
+
+> "Я предлагаю начать с..."
+
+Не пиши:
+
+> "Перед началом мне нужно уточнить..."
+
+Не пиши:
+
+> "Готов приступить."
+
+**Сразу анализируй repository и переходи к IMPLEMENTATION.**
+
+Работай последовательно по фазам.
+
+После создания первой рабочей версии не останавливайся — продолжай доводить проект до состояния полноценного MVP.
+
+**Цель: не написать красивый scaffold, а оставить после себя реально запускаемый, протестированный и связный SaaS-продукт.**

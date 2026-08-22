@@ -1,0 +1,146 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pulseforge_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulseforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulseforge_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-pulseforge}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulseforge} -d ${POSTGRES_DB:-pulseforge}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: pulseforge_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pulseforge_backend
+    restart: unless-stopped
+    environment:
+      - APP_ENV=production
+      - LOG_LEVEL=INFO
+      - APP_HOST=0.0.0.0
+      - APP_PORT=8000
+      - SECRET_KEY=${SECRET_KEY:-pulseforge_super_secret_development_key_change_in_production_min_32_chars}
+      - POSTGRES_USER=${POSTGRES_USER:-pulseforge}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-pulseforge_secret}
+      - POSTGRES_DB=${POSTGRES_DB:-pulseforge}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-pulseforge}:${POSTGRES_PASSWORD:-pulseforge_secret}@postgres:5432/${POSTGRES_DB:-pulseforge}
+      - DATABASE_URL_SYNC=postgresql://${POSTGRES_USER:-pulseforge}:${POSTGRES_PASSWORD:-pulseforge_secret}@postgres:5432/${POSTGRES_DB:-pulseforge}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - JWT_SECRET=${JWT_SECRET:-pulseforge_jwt_secret_key_change_in_production_32_bytes_min}
+      - JWT_ALGORITHM=HS256
+      - JWT_ACCESS_EXPIRE_MINUTES=60
+      - JWT_REFRESH_EXPIRE_DAYS=7
+      - CORS_ORIGINS=["http://localhost", "http://localhost:3000", "http://localhost:80"]
+      - MAX_WEBHOOK_BODY_SIZE=1048576
+      - RATE_LIMIT_ENABLED=true
+      - ALLOW_PRIVATE_IPS_FOR_TESTS=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "8000:8000"
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pulseforge_worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info", "--concurrency=4"]
+    environment:
+      - APP_ENV=production
+      - LOG_LEVEL=INFO
+      - SECRET_KEY=${SECRET_KEY:-pulseforge_super_secret_development_key_change_in_production_min_32_chars}
+      - POSTGRES_USER=${POSTGRES_USER:-pulseforge}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-pulseforge_secret}
+      - POSTGRES_DB=${POSTGRES_DB:-pulseforge}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-pulseforge}:${POSTGRES_PASSWORD:-pulseforge_secret}@postgres:5432/${POSTGRES_DB:-pulseforge}
+      - DATABASE_URL_SYNC=postgresql://${POSTGRES_USER:-pulseforge}:${POSTGRES_PASSWORD:-pulseforge_secret}@postgres:5432/${POSTGRES_DB:-pulseforge}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - ALLOW_PRIVATE_IPS_FOR_TESTS=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  mock-target:
+    build:
+      context: ./mock_target
+      dockerfile: Dockerfile
+    container_name: pulseforge_mock_target
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: pulseforge_frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: pulseforge_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  postgres_data:
+  redis_data:
